@@ -4,7 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/constants.dart';
 import 'register_screen.dart';
-
+import 'home_screen.dart';
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -51,6 +51,11 @@ class _LoginScreenState extends State<LoginScreen> {
             content: Text('🚀 Chào mừng bạn quay lại! Đăng nhập thành công.'),
             backgroundColor: Color(0xFF10B981),
           ),
+        );
+
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => const HomeScreen()),
         );
       } else {
         if (!mounted) return;

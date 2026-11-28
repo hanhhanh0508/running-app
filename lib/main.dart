@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'config/constants.dart';
 import 'screens/login_screen.dart';
 import 'screens/tracking_screen.dart';
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await AppConstants.init();
   runApp(const MyApp());
 }
 

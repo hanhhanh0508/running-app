@@ -1,6 +1,12 @@
+import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:http/http.dart' as http;
+import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../config/constants.dart';
 
 class TrackingScreen extends StatefulWidget {
   const TrackingScreen({super.key});
@@ -10,51 +16,114 @@ class TrackingScreen extends StatefulWidget {
 }
 
 class _TrackingScreenState extends State<TrackingScreen> {
-  GoogleMapController? _mapController;
+  final MapController _mapController = MapController();
+  final Distance _distanceCalculator = const Distance();
+
+  StreamSubscription<Position>? _positionStream;
+  Timer? _timer;
+
   LatLng? _currentPosition;
+  final List<LatLng> _routePoints = [];
+
   String? _error;
   bool _loading = true;
+  bool _followUser = true;
+  bool _isRunning = false;
+  bool _isSaving = false;
+
+  int? _activeRunId; // ID của buổi chạy đang lưu trên PostgreSQL
+  double _totalDistanceMeters = 0.0;
+  int _elapsedSeconds = 0;
+
+  static const String geoapifyApiKey = '10072f18dbea4d749606600ca849d3e0';
 
   @override
   void initState() {
     super.initState();
-    _loadCurrentLocation();
+    _initLocationTracking();
   }
 
-  // Xin quyền Location và lấy vị trí hiện tại
-  Future<void> _loadCurrentLocation() async {
+  @override
+  void dispose() {
+    _positionStream?.cancel();
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<String?> _getToken() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString('jwt_token');
+  }
+
+  Future<void> _initLocationTracking() async {
     setState(() {
       _loading = true;
       _error = null;
     });
+
     try {
-      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) {
-        throw 'Vui lòng bật GPS (dịch vụ vị trí) trên thiết bị.';
+        await Geolocator.openLocationSettings();
+        await Future.delayed(const Duration(seconds: 1));
+        serviceEnabled = await Geolocator.isLocationServiceEnabled();
+        if (!serviceEnabled) {
+          throw 'Bạn chưa bật Dịch vụ vị trí (GPS) trên thiết bị.';
+        }
       }
 
-      var permission = await Geolocator.checkPermission();
+      LocationPermission permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied) {
-        throw 'Bạn đã từ chối quyền truy cập vị trí.';
-      }
-      if (permission == LocationPermission.deniedForever) {
-        throw 'Quyền vị trí bị chặn. Hãy bật lại trong Cài đặt.';
+        if (permission == LocationPermission.denied) {
+          throw 'Ứng dụng cần quyền Vị trí để theo dõi chạy bộ.';
+        }
       }
 
-      final position = await Geolocator.getCurrentPosition(
+      if (permission == LocationPermission.deniedForever) {
+        await Geolocator.openAppSettings();
+        throw 'Quyền vị trí đang bị chặn. Vui lòng cấp quyền trong Cài đặt rồi bấm Thử lại.';
+      }
+
+      final initialPos = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
       );
-      final latLng = LatLng(position.latitude, position.longitude);
-
       if (!mounted) return;
       setState(() {
-        _currentPosition = latLng;
+        _currentPosition = LatLng(initialPos.latitude, initialPos.longitude);
         _loading = false;
       });
-      _mapController?.animateCamera(CameraUpdate.newLatLngZoom(latLng, 16));
+
+      _positionStream?.cancel();
+      _positionStream = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.bestForNavigation,
+          distanceFilter: 0,
+        ),
+      ).listen((Position position) {
+        final newPoint = LatLng(position.latitude, position.longitude);
+        if (!mounted) return;
+
+        setState(() {
+          if (_isRunning && _currentPosition != null) {
+            final stepMeters = _distanceCalculator.as(
+              LengthUnit.Meter,
+              _currentPosition!,
+              newPoint,
+            );
+            if (stepMeters >= 1.0 && stepMeters < 100.0) {
+              _totalDistanceMeters += stepMeters;
+              _routePoints.add(newPoint);
+              _sendCoordinateToBackend(newPoint);
+            }
+          }
+          _currentPosition = newPoint;
+        });
+
+        if (_followUser) {
+          _mapController.move(newPoint, _mapController.camera.zoom);
+        }
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -64,15 +133,201 @@ class _TrackingScreenState extends State<TrackingScreen> {
     }
   }
 
+  // Tạo buổi chạy mới trên Backend nếu chưa có _activeRunId
+  Future<void> _createRunOnBackend() async {
+    try {
+      final token = await _getToken();
+      if (token == null) return;
+
+      final response = await http.post(
+        Uri.parse('${AppConstants.baseUrl}/runs'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({}),
+      );
+
+      if (response.statusCode == 201) {
+        final data = jsonDecode(response.body);
+        _activeRunId = data['run']['id'];
+        if (_currentPosition != null) {
+          _sendCoordinateToBackend(_currentPosition!);
+        }
+      }
+    } catch (e) {
+      debugPrint('Lỗi tạo run trên server: $e');
+    }
+  }
+
+  // Gửi từng điểm GPS lên bảng run_coordinates
+  Future<void> _sendCoordinateToBackend(LatLng point) async {
+    if (_activeRunId == null) return;
+    try {
+      final token = await _getToken();
+      if (token == null) return;
+
+      await http.post(
+        Uri.parse('${AppConstants.baseUrl}/runs/$_activeRunId/coordinates'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({
+          'latitude': point.latitude,
+          'longitude': point.longitude,
+          'timestamp': DateTime.now().toIso8601String(),
+        }),
+      );
+    } catch (e) {
+      debugPrint('Lỗi gửi tọa độ: $e');
+    }
+  }
+
+  Future<void> _toggleStartPause() async {
+    if (_isRunning) {
+      _timer?.cancel();
+      setState(() => _isRunning = false);
+    } else {
+      setState(() {
+        _isRunning = true;
+        _followUser = true;
+        if (_routePoints.isEmpty && _currentPosition != null) {
+          _routePoints.add(_currentPosition!);
+        }
+      });
+
+      if (_activeRunId == null) {
+        await _createRunOnBackend();
+      }
+
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        setState(() => _elapsedSeconds++);
+      });
+    }
+  }
+
+  // Chốt kết quả buổi chạy lên bảng runs trong PostgreSQL
+  Future<void> _finishAndSaveRun() async {
+    _timer?.cancel();
+    setState(() {
+      _isRunning = false;
+      _isSaving = true;
+    });
+
+    try {
+      final token = await _getToken();
+      if (token == null) throw 'Phiên đăng nhập hết hạn, vui lòng đăng nhập lại.';
+
+      if (_activeRunId == null) {
+        await _createRunOnBackend();
+      }
+
+      final distanceKm = _totalDistanceMeters / 1000.0;
+      final avgPaceSeconds = distanceKm > 0.01 ? (_elapsedSeconds / distanceKm).round() : 0;
+      // Ước tính calo tiêu thụ (~60 kcal / km)
+      final caloriesBurned = double.parse((distanceKm * 60.0).toStringAsFixed(1));
+
+      final response = await http.put(
+        Uri.parse('${AppConstants.baseUrl}/runs/$_activeRunId'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({
+          'total_distance_meters': _totalDistanceMeters,
+          'duration_seconds': _elapsedSeconds,
+          'avg_pace_seconds_per_km': avgPaceSeconds,
+          'calories_burned': caloriesBurned,
+        }),
+      );
+
+      if (response.statusCode == 200) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('✅ Đã lưu kết quả chạy bộ vào hệ thống!'),
+            backgroundColor: Color(0xFF10B981),
+          ),
+        );
+        _resetRun();
+      } else {
+        final data = jsonDecode(response.body);
+        throw data['message'] ?? 'Lưu buổi chạy thất bại.';
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Lỗi: $e'), backgroundColor: Colors.redAccent),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  void _resetRun() {
+    _timer?.cancel();
+    setState(() {
+      _isRunning = false;
+      _activeRunId = null;
+      _elapsedSeconds = 0;
+      _totalDistanceMeters = 0.0;
+      _routePoints.clear();
+    });
+  }
+
+  Future<void> _recenterToCurrentLocation() async {
+    setState(() => _followUser = true);
+    final pos = await Geolocator.getCurrentPosition(
+      locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+    );
+    final latest = LatLng(pos.latitude, pos.longitude);
+    if (!mounted) return;
+    setState(() => _currentPosition = latest);
+    _mapController.move(latest, 17.0);
+  }
+
+  String _formatDuration(int totalSeconds) {
+    final hours = totalSeconds ~/ 3600;
+    final minutes = (totalSeconds % 3600) ~/ 60;
+    final seconds = totalSeconds % 60;
+    if (hours > 0) {
+      return '${hours.toString().padLeft(2, '0')}:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+    }
+    return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+  }
+
+  String _formatPace() {
+    if (_totalDistanceMeters < 10) return '--:--';
+    final distanceKm = _totalDistanceMeters / 1000.0;
+    final paceSeconds = (_elapsedSeconds / distanceKm).round();
+    final mins = paceSeconds ~/ 60;
+    final secs = paceSeconds % 60;
+    return '$mins:${secs.toString().padLeft(2, '0')}';
+  }
+
   @override
   Widget build(BuildContext context) {
+    final bool hasStarted = _elapsedSeconds > 0 || _routePoints.isNotEmpty;
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Theo dõi chạy bộ')),
-      body: _buildBody(),
+      appBar: AppBar(
+        title: const Text('Theo dõi chạy bộ'),
+        actions: [
+          if (hasStarted && !_isRunning)
+            IconButton(
+              icon: const Icon(Icons.delete_outline),
+              tooltip: 'Hủy buổi chạy',
+              onPressed: _resetRun,
+            ),
+        ],
+      ),
+      body: _buildBody(hasStarted),
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody(bool hasStarted) {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -86,7 +341,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
               Text(_error ?? 'Không lấy được vị trí.', textAlign: TextAlign.center),
               const SizedBox(height: 16),
               ElevatedButton(
-                onPressed: _loadCurrentLocation,
+                onPressed: _initLocationTracking,
                 child: const Text('Thử lại'),
               ),
             ],
@@ -94,18 +349,181 @@ class _TrackingScreenState extends State<TrackingScreen> {
         ),
       );
     }
-    return GoogleMap(
-      initialCameraPosition: CameraPosition(target: _currentPosition!, zoom: 16),
-      myLocationEnabled: true,
-      myLocationButtonEnabled: true,
-      markers: {
-        Marker(
-          markerId: const MarkerId('current'),
-          position: _currentPosition!,
-          infoWindow: const InfoWindow(title: 'Vị trí của bạn'),
+
+    return Stack(
+      children: [
+        FlutterMap(
+          mapController: _mapController,
+          options: MapOptions(
+            initialCenter: _currentPosition!,
+            initialZoom: 17.0,
+            onPositionChanged: (camera, hasGesture) {
+              if (hasGesture && _followUser) {
+                setState(() => _followUser = false);
+              }
+            },
+          ),
+          children: [
+            TileLayer(
+              urlTemplate:
+                  'https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=$geoapifyApiKey',
+              userAgentPackageName: 'com.example.running_app',
+            ),
+            if (_routePoints.length >= 2)
+              PolylineLayer(
+                polylines: [
+                  Polyline(
+                    points: _routePoints,
+                    strokeWidth: 6.0,
+                    color: Colors.blueAccent,
+                  ),
+                ],
+              ),
+            MarkerLayer(
+              markers: [
+                if (_routePoints.isNotEmpty)
+                  Marker(
+                    point: _routePoints.first,
+                    width: 24,
+                    height: 24,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: Colors.green,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 3),
+                      ),
+                    ),
+                  ),
+                Marker(
+                  point: _currentPosition!,
+                  width: 50,
+                  height: 50,
+                  child: const Icon(
+                    Icons.navigation,
+                    color: Colors.red,
+                    size: 38,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
-      },
-      onMapCreated: (controller) => _mapController = controller,
+
+        Positioned(
+          right: 16,
+          bottom: 185,
+          child: FloatingActionButton.small(
+            onPressed: _recenterToCurrentLocation,
+            backgroundColor: _followUser ? Colors.blue : Colors.white,
+            foregroundColor: _followUser ? Colors.white : Colors.black87,
+            child: const Icon(Icons.my_location),
+          ),
+        ),
+
+        Positioned(
+          left: 16,
+          right: 16,
+          bottom: 20,
+          child: Card(
+            elevation: 6,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      _buildStatItem('THỜI GIAN', _formatDuration(_elapsedSeconds)),
+                      _buildStatItem(
+                        'QUÃNG ĐƯỜNG',
+                        '${(_totalDistanceMeters / 1000).toStringAsFixed(2)} km',
+                      ),
+                      _buildStatItem('PACE (phút/km)', _formatPace()),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: 46,
+                          child: ElevatedButton.icon(
+                            onPressed: _isSaving ? null : _toggleStartPause,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: _isRunning ? Colors.orange : Colors.green,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            icon: Icon(_isRunning ? Icons.pause : Icons.play_arrow),
+                            label: Text(
+                              _isRunning
+                                  ? 'TẠM DỪNG'
+                                  : (hasStarted ? 'TIẾP TỤC' : 'BẮT ĐẦU CHẠY'),
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (hasStarted && !_isRunning) ...[
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: SizedBox(
+                            height: 46,
+                            child: ElevatedButton.icon(
+                              onPressed: _isSaving ? null : _finishAndSaveRun,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.redAccent,
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              icon: _isSaving
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        color: Colors.white,
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.stop_circle_outlined),
+                              label: const Text(
+                                'KẾT THÚC & LƯU',
+                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStatItem(String label, String value) {
+    return Column(
+      children: [
+        Text(
+          label,
+          style: const TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          value,
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+        ),
+      ],
     );
   }
 }
