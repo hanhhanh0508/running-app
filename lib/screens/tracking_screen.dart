@@ -208,8 +208,34 @@ class _TrackingScreenState extends State<TrackingScreen> {
     }
   }
 
-  // Chốt kết quả buổi chạy lên bảng runs trong PostgreSQL
+  // Chốt kết quả buổi chạy lên bảng runs trong PostgreSQL (có hộp thoại xác nhận)
   Future<void> _finishAndSaveRun() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Kết thúc & Lưu buổi chạy'),
+        content: Text(
+          'Bạn muốn lưu kết quả (${(_totalDistanceMeters / 1000).toStringAsFixed(2)} km - ${_formatDuration(_elapsedSeconds)}) vào lịch sử?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Chạy tiếp'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF10B981),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Lưu kết quả'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
     _timer?.cancel();
     setState(() {
       _isRunning = false;
@@ -266,6 +292,46 @@ class _TrackingScreenState extends State<TrackingScreen> {
     }
   }
 
+  // Hộp thoại xác nhận trước khi hủy buổi chạy đang dở & xóa bản ghi nháp trên server
+  Future<void> _confirmCancelRun() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Hủy buổi chạy'),
+        content: const Text(
+          'Toàn bộ quãng đường và thời gian hiện tại sẽ bị xóa. Bạn chắc chắn chứ?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Không'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hủy buổi chạy', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      if (_activeRunId != null) {
+        try {
+          final token = await _getToken();
+          if (token != null) {
+            await http.delete(
+              Uri.parse('${AppConstants.baseUrl}/runs/$_activeRunId'),
+              headers: {'Authorization': 'Bearer $token'},
+            );
+          }
+        } catch (e) {
+          debugPrint('Lỗi xóa bản ghi nháp: $e');
+        }
+      }
+      _resetRun();
+    }
+  }
+
   void _resetRun() {
     _timer?.cancel();
     setState(() {
@@ -310,21 +376,8 @@ class _TrackingScreenState extends State<TrackingScreen> {
   @override
   Widget build(BuildContext context) {
     final bool hasStarted = _elapsedSeconds > 0 || _routePoints.isNotEmpty;
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Theo dõi chạy bộ'),
-        actions: [
-          if (hasStarted && !_isRunning)
-            IconButton(
-              icon: const Icon(Icons.delete_outline),
-              tooltip: 'Hủy buổi chạy',
-              onPressed: _resetRun,
-            ),
-        ],
-      ),
-      body: _buildBody(hasStarted),
-    );
+    // Bỏ Scaffold & AppBar lồng nhau vì HomeScreen đã có AppBar chung
+    return _buildBody(hasStarted);
   }
 
   Widget _buildBody(bool hasStarted) {
@@ -409,14 +462,33 @@ class _TrackingScreenState extends State<TrackingScreen> {
           ],
         ),
 
+        // Cụm nút nổi bên phải bản đồ (Hủy buổi chạy + Định vị lại)
         Positioned(
           right: 16,
           bottom: 185,
-          child: FloatingActionButton.small(
-            onPressed: _recenterToCurrentLocation,
-            backgroundColor: _followUser ? Colors.blue : Colors.white,
-            foregroundColor: _followUser ? Colors.white : Colors.black87,
-            child: const Icon(Icons.my_location),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (hasStarted && !_isRunning) ...[
+                FloatingActionButton.small(
+                  heroTag: 'btn_cancel_run',
+                  onPressed: _isSaving ? null : _confirmCancelRun,
+                  backgroundColor: Colors.white,
+                  foregroundColor: Colors.redAccent,
+                  tooltip: 'Hủy buổi chạy',
+                  child: const Icon(Icons.delete_outline),
+                ),
+                const SizedBox(height: 10),
+              ],
+              FloatingActionButton.small(
+                heroTag: 'btn_recenter_map',
+                onPressed: _recenterToCurrentLocation,
+                backgroundColor: _followUser ? Colors.blue : Colors.white,
+                foregroundColor: _followUser ? Colors.white : Colors.black87,
+                tooltip: 'Vị trí của tôi',
+                child: const Icon(Icons.my_location),
+              ),
+            ],
           ),
         ),
 

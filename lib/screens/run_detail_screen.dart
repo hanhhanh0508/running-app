@@ -62,6 +62,37 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
     }
   }
 
+  Future<void> _deleteCurrentRun() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Xóa buổi chạy'),
+        content: const Text('Bạn có chắc chắn muốn xóa buổi chạy này không?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Xóa', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('jwt_token');
+    final runId = widget.run['id'];
+
+    final response = await http.delete(
+      Uri.parse('${AppConstants.baseUrl}/runs/$runId'),
+      headers: {'Authorization': 'Bearer $token'},
+    );
+
+    if (response.statusCode == 200 && mounted) {
+      Navigator.pop(context, true); // Trả về true để HistoryScreen tự tải lại danh sách
+    }
+  }
+
   String _formatDuration(int totalSeconds) {
     final hours = totalSeconds ~/ 3600;
     final minutes = (totalSeconds % 3600) ~/ 60;
@@ -89,6 +120,15 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.run['title'] ?? 'Chi tiết buổi chạy'),
+        backgroundColor: const Color(0xFF0F172A),
+        foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+            tooltip: 'Xóa buổi chạy',
+            onPressed: _deleteCurrentRun,
+          ),
+        ],
       ),
       body: Column(
         children: [
