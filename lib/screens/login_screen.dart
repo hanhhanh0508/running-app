@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/constants.dart';
 import 'register_screen.dart';
+import 'tracking_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -52,6 +53,10 @@ class _LoginScreenState extends State<LoginScreen> {
             backgroundColor: Color(0xFF10B981),
           ),
         );
+         Navigator.pushReplacement(
+                  context,
+                  MaterialPageRoute(builder: (_) => const TrackingScreen()),
+                );
       } else {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
