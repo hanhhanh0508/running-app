@@ -1,4 +1,4 @@
-
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 
@@ -41,14 +41,19 @@ class StatsScreenState extends State<StatsScreen> {
     return '$minutes phút';
   }
 
+  String _formatPace(dynamic paceSeconds) {
+    final total = (paceSeconds as num?)?.toInt() ?? 0;
+    if (total <= 0) return '--:--';
+    final mins = total ~/ 60;
+    final secs = total % 60;
+    return '$mins:${secs.toString().padLeft(2, '0')} /km';
+  }
+
   String _formatDay(String date) {
     final parsed = DateTime.tryParse(date);
     if (parsed == null) return date;
 
-    const weekdays = [
-      'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'
-    ];
-
+    const weekdays = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
     return weekdays[parsed.weekday - 1];
   }
 
@@ -68,8 +73,7 @@ class StatsScreenState extends State<StatsScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.error_outline,
-                      size: 50, color: Colors.red),
+                  const Icon(Icons.error_outline, size: 50, color: Colors.red),
                   Padding(
                     padding: const EdgeInsets.all(16),
                     child: Text(
@@ -100,6 +104,13 @@ class StatsScreenState extends State<StatsScreen> {
           final duration = summary['total_duration_seconds'] ?? 0;
           final calories =
               (summary['total_calories'] as num?)?.toDouble() ?? 0.0;
+          final avgPace = summary['avg_pace_seconds_per_km'] ?? 0;
+          final rawGoal = (summary['weekly_goal_km'] as num?)?.toDouble() ?? 10.0;
+          final weeklyGoalKm = rawGoal > 0 ? rawGoal : 10.0;
+
+          final progress = (distance / weeklyGoalKm).clamp(0.0, 1.0);
+          final percent = (distance / weeklyGoalKm) * 100.0;
+          final remaining = (weeklyGoalKm - distance).clamp(0.0, double.infinity);
 
           double maxDistance = 0;
           for (final item in days) {
@@ -108,6 +119,7 @@ class StatsScreenState extends State<StatsScreen> {
                 0.0;
             if (value > maxDistance) maxDistance = value;
           }
+          final maxY = maxDistance <= 0 ? 5.0 : (maxDistance * 1.25).ceilToDouble();
 
           return RefreshIndicator(
             onRefresh: _refresh,
@@ -126,17 +138,17 @@ class StatsScreenState extends State<StatsScreen> {
                 Row(
                   children: [
                     _summaryCard(
-                      'Quãng đường',
+                      'Tổng quãng đường',
                       '${distance.toStringAsFixed(2)} km',
                       Icons.route,
                       Colors.blue,
                     ),
                     const SizedBox(width: 12),
                     _summaryCard(
-                      'Thời gian',
-                      _formatDuration(duration),
-                      Icons.timer,
-                      Colors.green,
+                      'Số buổi chạy',
+                      '$totalRuns buổi',
+                      Icons.directions_run,
+                      Colors.purple,
                     ),
                   ],
                 ),
@@ -145,22 +157,118 @@ class StatsScreenState extends State<StatsScreen> {
                 Row(
                   children: [
                     _summaryCard(
-                      'Calo',
+                      'Tổng Calo',
                       '${calories.toStringAsFixed(0)} kcal',
                       Icons.local_fire_department,
                       Colors.orange,
                     ),
                     const SizedBox(width: 12),
                     _summaryCard(
-                      'Buổi chạy',
-                      '$totalRuns',
-                      Icons.directions_run,
-                      Colors.purple,
+                      'Pace trung bình',
+                      _formatPace(avgPace),
+                      Icons.speed,
+                      Colors.green,
                     ),
                   ],
                 ),
+                const SizedBox(height: 18),
 
-                const SizedBox(height: 30),
+                // Thẻ tiến độ mục tiêu tuần
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Row(
+                            children: [
+                              Icon(Icons.flag, color: Color(0xFFFF5722), size: 22),
+                              SizedBox(width: 8),
+                              Text(
+                                'Mục tiêu tuần',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: (progress >= 1.0
+                                      ? Colors.green
+                                      : const Color(0xFFFF5722))
+                                  .withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              '${percent.toStringAsFixed(0)}%',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: progress >= 1.0
+                                    ? Colors.green
+                                    : const Color(0xFFFF5722),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        '${distance.toStringAsFixed(2)} / ${weeklyGoalKm.toStringAsFixed(1)} km',
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: LinearProgressIndicator(
+                          value: progress,
+                          minHeight: 10,
+                          backgroundColor: Colors.grey.shade200,
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            progress >= 1.0
+                                ? Colors.green
+                                : const Color(0xFFFF5722),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        progress >= 1.0
+                            ? 'Đã hoàn thành mục tiêu tuần!'
+                            : 'Còn thiếu ${remaining.toStringAsFixed(2)} km để đạt mục tiêu',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: progress >= 1.0 ? Colors.green : Colors.grey[700],
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Tổng thời gian: ${_formatDuration(duration)}',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: Colors.grey,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 26),
 
                 const Text(
                   'Quãng đường từng ngày',
@@ -169,15 +277,15 @@ class StatsScreenState extends State<StatsScreen> {
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 const Text(
-                  'Đơn vị: km',
+                  'Đơn vị: km (7 ngày gần nhất)',
                   style: TextStyle(color: Colors.grey),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
 
                 Container(
-                  padding: const EdgeInsets.all(18),
+                  padding: const EdgeInsets.fromLTRB(12, 20, 16, 12),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(18),
@@ -194,52 +302,114 @@ class StatsScreenState extends State<StatsScreen> {
                         )
                       : SizedBox(
                           height: 220,
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            mainAxisAlignment: MainAxisAlignment.spaceAround,
-                            children: days.map<Widget>((item) {
-                              final mapItem = item is Map
-                                  ? item
-                                  : const <String, dynamic>{};
-                              final itemDistance =
-                                  (mapItem['distance_km'] as num?)?.toDouble() ??
-                                      0.0;
-                              final itemDate =
-                                  mapItem['date']?.toString() ?? '';
-
-                              final height = maxDistance == 0
-                                  ? 0.0
-                                  : (itemDistance / maxDistance) * 125;
-
-                              return Expanded(
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.end,
-                                  children: [
-                                    Text(
-                                      itemDistance.toStringAsFixed(1),
-                                      style: const TextStyle(
-                                        fontSize: 10,
+                          child: BarChart(
+                            BarChartData(
+                              maxY: maxY,
+                              minY: 0,
+                              gridData: FlGridData(
+                                show: true,
+                                drawVerticalLine: false,
+                                getDrawingHorizontalLine: (value) => FlLine(
+                                  color: Colors.grey.shade200,
+                                  strokeWidth: 1,
+                                ),
+                              ),
+                              borderData: FlBorderData(show: false),
+                              barTouchData: BarTouchData(
+                                enabled: true,
+                                touchTooltipData: BarTouchTooltipData(
+                                  getTooltipColor: (_) => const Color(0xFF0F172A),
+                                  getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                                    final raw = groupIndex >= 0 && groupIndex < days.length
+                                        ? days[groupIndex]
+                                        : null;
+                                    final dateStr = raw is Map
+                                        ? raw['date']?.toString() ?? ''
+                                        : '';
+                                    return BarTooltipItem(
+                                      '${_formatDay(dateStr)}\n${rod.toY.toStringAsFixed(2)} km',
+                                      const TextStyle(
+                                        color: Colors.white,
                                         fontWeight: FontWeight.bold,
+                                        fontSize: 12,
                                       ),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Container(
-                                      width: 23,
-                                      height: height < 3 ? 3 : height,
-                                      decoration: BoxDecoration(
-                                        color: Colors.blue,
-                                        borderRadius: BorderRadius.circular(8),
+                                    );
+                                  },
+                                ),
+                              ),
+                              titlesData: FlTitlesData(
+                                topTitles: const AxisTitles(
+                                  sideTitles: SideTitles(showTitles: false),
+                                ),
+                                rightTitles: const AxisTitles(
+                                  sideTitles: SideTitles(showTitles: false),
+                                ),
+                                leftTitles: AxisTitles(
+                                  sideTitles: SideTitles(
+                                    showTitles: true,
+                                    reservedSize: 34,
+                                    getTitlesWidget: (value, meta) {
+                                      return Text(
+                                        value.toStringAsFixed(value % 1 == 0 ? 0 : 1),
+                                        style: const TextStyle(
+                                          color: Colors.grey,
+                                          fontSize: 11,
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                                bottomTitles: AxisTitles(
+                                  sideTitles: SideTitles(
+                                    showTitles: true,
+                                    reservedSize: 28,
+                                    getTitlesWidget: (value, meta) {
+                                      final idx = value.toInt();
+                                      if (idx < 0 || idx >= days.length) {
+                                        return const SizedBox.shrink();
+                                      }
+                                      final raw = days[idx];
+                                      final dateStr = raw is Map
+                                          ? raw['date']?.toString() ?? ''
+                                          : '';
+                                      return Padding(
+                                        padding: const EdgeInsets.only(top: 6),
+                                        child: Text(
+                                          _formatDay(dateStr),
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ),
+                              barGroups: List.generate(days.length, (index) {
+                                final raw = days[index];
+                                final mapItem = raw is Map
+                                    ? raw
+                                    : const <String, dynamic>{};
+                                final itemDistance =
+                                    (mapItem['distance_km'] as num?)?.toDouble() ??
+                                        0.0;
+
+                                return BarChartGroupData(
+                                  x: index,
+                                  barRods: [
+                                    BarChartRodData(
+                                      toY: itemDistance,
+                                      width: 20,
+                                      color: const Color(0xFFFF5722),
+                                      borderRadius: const BorderRadius.vertical(
+                                        top: Radius.circular(6),
                                       ),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      _formatDay(itemDate),
-                                      style: const TextStyle(fontSize: 11),
                                     ),
                                   ],
-                                ),
-                              );
-                            }).toList(),
+                                );
+                              }),
+                            ),
                           ),
                         ),
                 ),
@@ -279,7 +449,7 @@ class StatsScreenState extends State<StatsScreen> {
                         children: [
                           const Icon(
                             Icons.directions_run,
-                            color: Colors.blue,
+                            color: Color(0xFFFF5722),
                             size: 28,
                           ),
                           const SizedBox(width: 12),
@@ -295,7 +465,7 @@ class StatsScreenState extends State<StatsScreen> {
                             '${itemDistance.toStringAsFixed(2)} km',
                             style: const TextStyle(
                               fontWeight: FontWeight.bold,
-                              color: Colors.blue,
+                              color: Color(0xFFFF5722),
                             ),
                           ),
                         ],

@@ -1,6 +1,7 @@
-
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../services/api_service.dart';
+import 'login_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -40,6 +41,219 @@ class ProfileScreenState extends State<ProfileScreen> {
     return '$day/$month/$year $hour:$minute';
   }
 
+  Future<void> _showEditProfileDialog(Map<String, dynamic> user) async {
+    final formKey = GlobalKey<FormState>();
+    final nameCtrl = TextEditingController(text: user['name']?.toString() ?? '');
+    final weightVal = (user['weight'] as num?)?.toDouble();
+    final heightVal = (user['height'] as num?)?.toDouble();
+    final goalVal = (user['weekly_goal_km'] as num?)?.toDouble() ?? 10.0;
+
+    final weightCtrl = TextEditingController(
+      text: weightVal != null ? weightVal.toStringAsFixed(1) : '',
+    );
+    final heightCtrl = TextEditingController(
+      text: heightVal != null ? heightVal.toStringAsFixed(0) : '',
+    );
+    final goalCtrl = TextEditingController(text: goalVal.toStringAsFixed(1));
+
+    bool isSaving = false;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              title: const Text('Chỉnh sửa hồ sơ'),
+              content: SingleChildScrollView(
+                child: Form(
+                  key: formKey,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextFormField(
+                        controller: nameCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Họ và tên',
+                          prefixIcon: Icon(Icons.person_outline),
+                        ),
+                        validator: (val) {
+                          if (val == null || val.trim().isEmpty) {
+                            return 'Vui lòng nhập họ và tên';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: weightCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'Cân nặng (kg)',
+                          hintText: 'Ví dụ: 55.5',
+                          prefixIcon: Icon(Icons.monitor_weight_outlined),
+                        ),
+                        validator: (val) {
+                          final trimmed = val?.trim() ?? '';
+                          if (trimmed.isEmpty) return null;
+                          final numVal = double.tryParse(trimmed);
+                          if (numVal == null || numVal <= 0 || numVal > 300) {
+                            return 'Nhập cân nặng hợp lệ (1 - 300 kg)';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: heightCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'Chiều cao (cm)',
+                          hintText: 'Ví dụ: 165',
+                          prefixIcon: Icon(Icons.height),
+                        ),
+                        validator: (val) {
+                          final trimmed = val?.trim() ?? '';
+                          if (trimmed.isEmpty) return null;
+                          final numVal = double.tryParse(trimmed);
+                          if (numVal == null || numVal <= 0 || numVal > 300) {
+                            return 'Nhập chiều cao hợp lệ (1 - 300 cm)';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: goalCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'Mục tiêu tuần (km)',
+                          hintText: 'Ví dụ: 15',
+                          prefixIcon: Icon(Icons.flag_outlined),
+                        ),
+                        validator: (val) {
+                          final trimmed = val?.trim() ?? '';
+                          final numVal = double.tryParse(trimmed);
+                          if (numVal == null || numVal <= 0 || numVal > 1000) {
+                            return 'Nhập mục tiêu tuần hợp lệ (1 - 1000 km)';
+                          }
+                          return null;
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isSaving ? null : () => Navigator.pop(dialogCtx, false),
+                  child: const Text('Hủy'),
+                ),
+                ElevatedButton(
+                  onPressed: isSaving
+                      ? null
+                      : () async {
+                          if (!(formKey.currentState?.validate() ?? false)) return;
+                          setDialogState(() => isSaving = true);
+                          try {
+                            final weightText = weightCtrl.text.trim();
+                            final heightText = heightCtrl.text.trim();
+                            final goalText = goalCtrl.text.trim();
+
+                            await ApiService.updateProfile(
+                              name: nameCtrl.text.trim(),
+                              weight: weightText.isEmpty
+                                  ? null
+                                  : double.parse(weightText),
+                              height: heightText.isEmpty
+                                  ? null
+                                  : double.parse(heightText),
+                              weeklyGoalKm: double.parse(goalText),
+                            );
+
+                            if (!dialogCtx.mounted) return;
+                            Navigator.pop(dialogCtx, true);
+                          } catch (e) {
+                            setDialogState(() => isSaving = false);
+                            if (!ctx.mounted) return;
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              SnackBar(
+                                content: Text('Lỗi: $e'),
+                                backgroundColor: Colors.redAccent,
+                              ),
+                            );
+                          }
+                        },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFF5722),
+                    foregroundColor: Colors.white,
+                  ),
+                  child: isSaving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : const Text('Lưu thay đổi'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    nameCtrl.dispose();
+    weightCtrl.dispose();
+    heightCtrl.dispose();
+    goalCtrl.dispose();
+
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Cập nhật hồ sơ thành công!'),
+          backgroundColor: Color(0xFF10B981),
+        ),
+      );
+      await refresh();
+    }
+  }
+
+  Future<void> _logout() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Đăng xuất'),
+        content: const Text('Bạn có chắc chắn muốn đăng xuất khỏi tài khoản?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Hủy'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Đăng xuất', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('jwt_token');
+      if (!mounted) return;
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+        (route) => false,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -56,8 +270,7 @@ class ProfileScreenState extends State<ProfileScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.error_outline,
-                      size: 50, color: Colors.red),
+                  const Icon(Icons.error_outline, size: 50, color: Colors.red),
                   const SizedBox(height: 12),
                   Padding(
                     padding: const EdgeInsets.all(16),
@@ -76,9 +289,8 @@ class ProfileScreenState extends State<ProfileScreen> {
           }
 
           final rawUser = snapshot.data?['user'];
-          final user = rawUser is Map
-              ? Map<String, dynamic>.from(rawUser)
-              : null;
+          final user =
+              rawUser is Map ? Map<String, dynamic>.from(rawUser) : null;
 
           if (user == null) {
             return Center(
@@ -96,19 +308,23 @@ class ProfileScreenState extends State<ProfileScreen> {
             );
           }
 
+          final weight = (user['weight'] as num?)?.toDouble();
+          final height = (user['height'] as num?)?.toDouble();
+          final weeklyGoalKm =
+              (user['weekly_goal_km'] as num?)?.toDouble() ?? 10.0;
+
           return RefreshIndicator(
             onRefresh: refresh,
             child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
-                const SizedBox(height: 25),
+                const SizedBox(height: 16),
                 const CircleAvatar(
-                  radius: 55,
-                  backgroundColor: Colors.blue,
-                  child: Icon(Icons.person,
-                      size: 65, color: Colors.white),
+                  radius: 52,
+                  backgroundColor: Color(0xFFFF5722),
+                  child: Icon(Icons.person, size: 60, color: Colors.white),
                 ),
-                const SizedBox(height: 15),
+                const SizedBox(height: 14),
                 Center(
                   child: Text(
                     user['name']?.toString() ?? 'Người dùng',
@@ -125,7 +341,29 @@ class ProfileScreenState extends State<ProfileScreen> {
                     style: TextStyle(color: Colors.grey),
                   ),
                 ),
-                const SizedBox(height: 30),
+                const SizedBox(height: 20),
+
+                SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: ElevatedButton.icon(
+                    onPressed: () => _showEditProfileDialog(user),
+                    icon: const Icon(Icons.edit_outlined),
+                    label: const Text(
+                      'Chỉnh sửa hồ sơ',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFFF5722),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+
                 _profileItem(
                   Icons.person_outline,
                   'Họ và tên',
@@ -137,6 +375,25 @@ class ProfileScreenState extends State<ProfileScreen> {
                   user['email']?.toString() ?? '',
                 ),
                 _profileItem(
+                  Icons.monitor_weight_outlined,
+                  'Cân nặng',
+                  weight != null
+                      ? '${weight.toStringAsFixed(1)} kg'
+                      : 'Chưa cập nhật',
+                ),
+                _profileItem(
+                  Icons.height,
+                  'Chiều cao',
+                  height != null
+                      ? '${height.toStringAsFixed(0)} cm'
+                      : 'Chưa cập nhật',
+                ),
+                _profileItem(
+                  Icons.flag_outlined,
+                  'Mục tiêu tuần',
+                  '${weeklyGoalKm.toStringAsFixed(1)} km / tuần',
+                ),
+                _profileItem(
                   Icons.badge_outlined,
                   'Mã người dùng',
                   user['id']?.toString() ?? '',
@@ -146,7 +403,31 @@ class ProfileScreenState extends State<ProfileScreen> {
                   'Ngày tạo tài khoản',
                   _formatCreatedAt(user['created_at']),
                 ),
-                const SizedBox(height: 15),
+                const SizedBox(height: 12),
+
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: OutlinedButton.icon(
+                    onPressed: _logout,
+                    icon: const Icon(Icons.logout, color: Colors.redAccent),
+                    label: const Text(
+                      'Đăng xuất',
+                      style: TextStyle(
+                        color: Colors.redAccent,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: Colors.redAccent),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
                 const Text(
                   'Kéo xuống để làm mới thông tin hồ sơ.',
                   textAlign: TextAlign.center,
@@ -170,15 +451,16 @@ class ProfileScreenState extends State<ProfileScreen> {
       ),
       child: Row(
         children: [
-          Icon(icon, color: Colors.blue, size: 27),
+          Icon(icon, color: const Color(0xFFFF5722), size: 27),
           const SizedBox(width: 15),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title,
-                    style: const TextStyle(
-                        color: Colors.grey, fontSize: 13)),
+                Text(
+                  title,
+                  style: const TextStyle(color: Colors.grey, fontSize: 13),
+                ),
                 const SizedBox(height: 5),
                 Text(
                   value,
