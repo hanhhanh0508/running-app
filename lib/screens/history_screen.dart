@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -12,22 +13,46 @@ class HistoryScreen extends StatefulWidget {
   State<HistoryScreen> createState() => _HistoryScreenState();
 }
 
-class _HistoryScreenState extends State<HistoryScreen> {
+class _HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserver {
   List<dynamic> _runs = [];
   bool _loading = true;
   String? _error;
+  Timer? _syncTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _fetchRuns();
+
+    // Tự động đồng bộ dữ liệu mới từ server mỗi 5 giây (chạy ngầm, không nháy màn hình)
+    _syncTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      _fetchRuns(silent: true);
+    });
   }
 
-  Future<void> _fetchRuns() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _syncTimer?.cancel();
+    super.dispose();
+  }
+
+  // Tự động đồng bộ ngay lập tức khi người dùng quay lại tab Web hoặc mở lại app
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _fetchRuns(silent: true);
+    }
+  }
+
+  Future<void> _fetchRuns({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
 
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -40,14 +65,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
+        if (!mounted) return;
         setState(() {
           _runs = data['runs'] ?? [];
           _loading = false;
+          _error = null;
         });
-      } else {
+      } else if (!silent) {
         throw 'Không thể tải lịch sử chạy bộ.';
       }
     } catch (e) {
+      if (!mounted || silent) return;
       setState(() {
         _error = e.toString();
         _loading = false;
@@ -90,7 +118,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Đã xóa buổi chạy!')),
         );
-        _fetchRuns();
+        _fetchRuns(silent: true);
       } else {
         throw 'Xóa buổi chạy thất bại.';
       }
@@ -127,14 +155,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
           children: [
             Text(_error!),
             const SizedBox(height: 12),
-            ElevatedButton(onPressed: _fetchRuns, child: const Text('Thử lại')),
+            ElevatedButton(onPressed: () => _fetchRuns(), child: const Text('Thử lại')),
           ],
         ),
       );
     }
     if (_runs.isEmpty) {
       return RefreshIndicator(
-        onRefresh: _fetchRuns,
+        onRefresh: () => _fetchRuns(),
         child: ListView(
           children: const [
             SizedBox(height: 180),
@@ -151,7 +179,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
 
     return RefreshIndicator(
-      onRefresh: _fetchRuns,
+      onRefresh: () => _fetchRuns(),
       child: ListView.builder(
         padding: const EdgeInsets.all(12),
         itemCount: _runs.length,
@@ -199,7 +227,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   ),
                 );
                 if (deleted == true) {
-                  _fetchRuns();
+                  _fetchRuns(silent: true);
                 }
               },
             ),

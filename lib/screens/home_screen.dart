@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'history_screen.dart';
 import 'login_screen.dart';
+import 'profile_screen.dart';
+import 'stats_screen.dart';
 import 'tracking_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -13,6 +15,26 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
+  final GlobalKey<StatsScreenState> _statsKey = GlobalKey<StatsScreenState>();
+  late final List<Widget> _pages;
+
+  static const List<String> _titles = [
+    'Chạy bộ GPS',
+    'Lịch sử chạy bộ',
+    'Thống kê chạy bộ',
+    'Hồ sơ cá nhân',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _pages = [
+      const TrackingScreen(),
+      const HistoryScreen(),
+      StatsScreen(key: _statsKey),
+      const ProfileScreen(),
+    ];
+  }
 
   Future<void> _logout() async {
     final confirm = await showDialog<bool>(
@@ -47,14 +69,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      const TrackingScreen(),
-      const HistoryScreen(),
-    ];
-
     return Scaffold(
       appBar: AppBar(
-        title: Text(_selectedIndex == 0 ? 'Chạy bộ GPS' : 'Lịch sử chạy bộ'),
+        title: Text(_titles[_selectedIndex]),
         backgroundColor: const Color(0xFF0F172A),
         foregroundColor: Colors.white,
         elevation: 0,
@@ -66,11 +83,21 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      body: pages[_selectedIndex],
+      body: IndexedStack(
+        index: _selectedIndex,
+        children: _pages,
+      ),
       bottomNavigationBar: BottomNavigationBar(
+        type: BottomNavigationBarType.fixed,
         currentIndex: _selectedIndex,
         selectedItemColor: const Color(0xFFFF5722),
-        onTap: (index) => setState(() => _selectedIndex = index),
+        unselectedItemColor: Colors.grey,
+        onTap: (index) {
+          setState(() => _selectedIndex = index);
+          if (index == 2) {
+            _statsKey.currentState?.reload();
+          }
+        },
         items: const [
           BottomNavigationBarItem(
             icon: Icon(Icons.directions_run),
@@ -79,6 +106,14 @@ class _HomeScreenState extends State<HomeScreen> {
           BottomNavigationBarItem(
             icon: Icon(Icons.history),
             label: 'Lịch sử',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.bar_chart),
+            label: 'Thống kê',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.person),
+            label: 'Hồ sơ',
           ),
         ],
       ),

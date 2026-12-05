@@ -20,7 +20,7 @@ class AppConstants {
     } else if (Platform.isAndroid) {
       if (_isPhysicalAndroid) {
         // Khi chạy trên Điện thoại Android thật (kết hợp adb reverse tcp:5000 tcp:5000)
-        return 'http://192.168.1.8:5000/api';
+        return 'http://172.16.0.193:5000/api';
       }
       // Khi chạy trên Máy ảo Android Emulator
       return 'http://10.0.2.2:5000/api';
