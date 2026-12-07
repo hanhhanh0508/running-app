@@ -13,6 +13,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
+  final GlobalKey<HistoryScreenState> _historyKey = GlobalKey<HistoryScreenState>();
   final GlobalKey<StatsScreenState> _statsKey = GlobalKey<StatsScreenState>();
   late final List<Widget> _pages;
 
@@ -27,8 +28,13 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _pages = [
-      const TrackingScreen(),
-      const HistoryScreen(),
+      TrackingScreen(
+        onRunSaved: () {
+          _historyKey.currentState?.reload();
+          _statsKey.currentState?.reload();
+        },
+      ),
+      HistoryScreen(key: _historyKey),
       StatsScreen(key: _statsKey),
       const ProfileScreen(),
     ];
@@ -54,7 +60,9 @@ class _HomeScreenState extends State<HomeScreen> {
         unselectedItemColor: Colors.grey,
         onTap: (index) {
           setState(() => _selectedIndex = index);
-          if (index == 2) {
+          if (index == 1) {
+            _historyKey.currentState?.reload();
+          } else if (index == 2) {
             _statsKey.currentState?.reload();
           }
         },

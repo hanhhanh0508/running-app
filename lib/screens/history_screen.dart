@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -10,32 +9,30 @@ class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
 
   @override
-  State<HistoryScreen> createState() => _HistoryScreenState();
+  State<HistoryScreen> createState() => HistoryScreenState();
 }
 
-class _HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserver {
+class HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserver {
   List<dynamic> _runs = [];
   bool _loading = true;
   String? _error;
-  Timer? _syncTimer;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _fetchRuns();
-
-    // Tự động đồng bộ dữ liệu mới từ server mỗi 5 giây (chạy ngầm, không nháy màn hình)
-    _syncTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      _fetchRuns(silent: true);
-    });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _syncTimer?.cancel();
     super.dispose();
+  }
+
+  void reload({bool silent = true}) {
+    if (!mounted) return;
+    _fetchRuns(silent: silent);
   }
 
   // Tự động đồng bộ ngay lập tức khi người dùng quay lại tab Web hoặc mở lại app
@@ -131,8 +128,12 @@ class _HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserv
   }
 
   String _formatDuration(int totalSeconds) {
-    final mins = totalSeconds ~/ 60;
+    final hours = totalSeconds ~/ 3600;
+    final mins = (totalSeconds % 3600) ~/ 60;
     final secs = totalSeconds % 60;
+    if (hours > 0) {
+      return '${hours.toString().padLeft(2, '0')}:${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+    }
     return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
   }
 
@@ -200,7 +201,7 @@ class _HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserv
             child: ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               leading: CircleAvatar(
-                backgroundColor: Colors.deepOrange.withOpacity(0.15),
+                backgroundColor: Colors.deepOrange.withValues(alpha: 0.15),
                 child: const Icon(Icons.directions_run, color: Colors.deepOrange),
               ),
               title: Text(

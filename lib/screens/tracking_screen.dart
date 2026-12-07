@@ -9,7 +9,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../config/constants.dart';
 
 class TrackingScreen extends StatefulWidget {
-  const TrackingScreen({super.key});
+  final VoidCallback? onRunSaved;
+
+  const TrackingScreen({super.key, this.onRunSaved});
 
   @override
   State<TrackingScreen> createState() => _TrackingScreenState();
@@ -35,12 +37,36 @@ class _TrackingScreenState extends State<TrackingScreen> {
   double _totalDistanceMeters = 0.0;
   int _elapsedSeconds = 0;
 
-  static const String geoapifyApiKey = '10072f18dbea4d749606600ca849d3e0';
-
   @override
   void initState() {
     super.initState();
     _initLocationTracking();
+    _syncUserWeight();
+  }
+
+  Future<double> _syncUserWeight() async {
+    final prefs = await SharedPreferences.getInstance();
+    final cached = prefs.getDouble('user_weight_kg');
+    if (cached != null && cached > 0) {
+      return cached;
+    }
+    try {
+      final token = prefs.getString('jwt_token');
+      if (token == null || token.isEmpty) return 60.0;
+      final response = await http.get(
+        Uri.parse('${AppConstants.baseUrl}/users/profile'),
+        headers: {'Authorization': 'Bearer $token'},
+      );
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final weight = (data['user']?['weight'] as num?)?.toDouble();
+        if (weight != null && weight > 0) {
+          await prefs.setDouble('user_weight_kg', weight);
+          return weight;
+        }
+      }
+    } catch (_) {}
+    return 60.0;
   }
 
   @override
@@ -252,8 +278,9 @@ class _TrackingScreenState extends State<TrackingScreen> {
 
       final distanceKm = _totalDistanceMeters / 1000.0;
       final avgPaceSeconds = distanceKm > 0.01 ? (_elapsedSeconds / distanceKm).round() : 0;
-      // Ước tính calo tiêu thụ (~60 kcal / km)
-      final caloriesBurned = double.parse((distanceKm * 60.0).toStringAsFixed(1));
+      // Tính calo tiêu thụ dựa trên cân nặng hồ sơ người dùng (mặc định 60 kg): ~1.036 kcal / kg / km
+      final weightKg = await _syncUserWeight();
+      final caloriesBurned = double.parse((distanceKm * weightKg * 1.036).toStringAsFixed(1));
 
       final response = await http.put(
         Uri.parse('${AppConstants.baseUrl}/runs/$_activeRunId'),
@@ -278,6 +305,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
           ),
         );
         _resetRun();
+        widget.onRunSaved?.call();
       } else {
         final data = jsonDecode(response.body);
         throw data['message'] ?? 'Lưu buổi chạy thất bại.';
@@ -418,8 +446,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
           ),
           children: [
             TileLayer(
-              urlTemplate:
-                  'https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=$geoapifyApiKey',
+              urlTemplate: AppConstants.mapTileUrl,
               userAgentPackageName: 'com.example.running_app',
             ),
             if (_routePoints.length >= 2)

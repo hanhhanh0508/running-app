@@ -20,8 +20,6 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
   bool _loading = true;
   String? _error;
 
-  static const String geoapifyApiKey = '10072f18dbea4d749606600ca849d3e0';
-
   @override
   void initState() {
     super.initState();
@@ -148,8 +146,7 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                             ),
                             children: [
                               TileLayer(
-                                urlTemplate:
-                                    'https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=$geoapifyApiKey',
+                                urlTemplate: AppConstants.mapTileUrl,
                                 userAgentPackageName: 'com.example.running_app',
                               ),
                               if (_routePoints.length >= 2)

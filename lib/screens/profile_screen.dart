@@ -20,7 +20,35 @@ class ProfileScreenState extends State<ProfileScreen> {
   }
 
   void _loadProfile() {
-    _profileFuture = ApiService.getProfile();
+    _profileFuture = ApiService.getProfile().then((data) async {
+      final weight = (data['user']?['weight'] as num?)?.toDouble();
+      final prefs = await SharedPreferences.getInstance();
+      if (weight != null && weight > 0) {
+        await prefs.setDouble('user_weight_kg', weight);
+      } else {
+        await prefs.remove('user_weight_kg');
+      }
+      return data;
+    });
+  }
+
+  String _formatBmi(double? weightKg, double? heightCm) {
+    if (weightKg == null || heightCm == null || weightKg <= 0 || heightCm <= 0) {
+      return 'Cập nhật cân nặng & chiều cao để tính BMI';
+    }
+    final heightM = heightCm / 100.0;
+    final bmi = weightKg / (heightM * heightM);
+    String category;
+    if (bmi < 18.5) {
+      category = 'Thiếu cân';
+    } else if (bmi < 25.0) {
+      category = 'Bình thường';
+    } else if (bmi < 30.0) {
+      category = 'Thừa cân';
+    } else {
+      category = 'Béo phì';
+    }
+    return '${bmi.toStringAsFixed(1)} ($category)';
   }
 
   Future<void> refresh() async {
@@ -245,6 +273,7 @@ class ProfileScreenState extends State<ProfileScreen> {
     if (confirm == true) {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('jwt_token');
+      await prefs.remove('user_weight_kg');
       if (!mounted) return;
       Navigator.pushAndRemoveUntil(
         context,
@@ -387,6 +416,11 @@ class ProfileScreenState extends State<ProfileScreen> {
                   height != null
                       ? '${height.toStringAsFixed(0)} cm'
                       : 'Chưa cập nhật',
+                ),
+                _profileItem(
+                  Icons.health_and_safety_outlined,
+                  'Chỉ số BMI',
+                  _formatBmi(weight, height),
                 ),
                 _profileItem(
                   Icons.flag_outlined,
