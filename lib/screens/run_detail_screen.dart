@@ -19,6 +19,7 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
   List<LatLng> _routePoints = [];
   bool _loading = true;
   String? _error;
+  bool _analyzingAi = false;
 
   @override
   void initState() {
@@ -88,6 +89,84 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
 
     if (response.statusCode == 200 && mounted) {
       Navigator.pop(context, true); // Trả về true để HistoryScreen tự tải lại danh sách
+    }
+  }
+
+  Future<void> _analyzeRunWithAi() async {
+    if (_analyzingAi) return;
+    setState(() => _analyzingAi = true);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('jwt_token');
+      final runId = widget.run['id'];
+
+      final response = await http.get(
+        Uri.parse('${AppConstants.baseUrl}/ai/analyze-run/$runId'),
+        headers: {'Authorization': 'Bearer $token'},
+      );
+
+      if (!mounted) return;
+      setState(() => _analyzingAi = false);
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final analysis = data['analysis']?.toString() ?? 'Chưa có nhận xét.';
+
+        showModalBottomSheet(
+          context: context,
+          isScrollControlled: true,
+          backgroundColor: Colors.white,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          builder: (ctx) => Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const CircleAvatar(
+                      radius: 17,
+                      backgroundColor: Color(0xFFFF5722),
+                      child: Icon(Icons.auto_awesome, color: Colors.white, size: 18),
+                    ),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(
+                        'AI Coach phân tích buổi chạy',
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+                const Divider(height: 20),
+                SelectableText(
+                  analysis,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    height: 1.5,
+                    color: Color(0xFF1E293B),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      } else {
+        throw 'Không thể phân tích buổi chạy này.';
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _analyzingAi = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Lỗi AI phân tích: $e')),
+      );
     }
   }
 
@@ -210,6 +289,35 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                       _statBox('PACE TB', '${_formatPace(paceSeconds)} /km'),
                       _statBox('CALO TIÊU THỤ', '${calories.toStringAsFixed(1)} kcal'),
                     ],
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 44,
+                    child: ElevatedButton.icon(
+                      onPressed: _analyzingAi ? null : _analyzeRunWithAi,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0F172A),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      icon: _analyzingAi
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.auto_awesome, color: Color(0xFFFF9800), size: 19),
+                      label: const Text(
+                        'AI Coach đánh giá buổi chạy này',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                      ),
+                    ),
                   ),
                 ],
               ),

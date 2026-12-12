@@ -21,6 +21,9 @@
 5. **Hồ sơ cá nhân (`ProfileScreen`)**
    - Xem và cập nhật Họ tên, Cân nặng (kg), Chiều cao (cm) và Mục tiêu tuần (km).
    - Tự động tính toán và phân loại **chỉ số BMI** từ cân nặng & chiều cao, dùng cân nặng thực tế để tính Calo khi chạy bộ.
+6. **Huấn luyện viên Chạy bộ AI (`AiCoachScreen` & Đánh giá buổi chạy)**
+   - Xử lý ngôn ngữ tự nhiên tiếng Việt theo kiến trúc kiểu Rasa (phân loại **Intent** bằng TF-IDF Cosine + trích xuất **Entity** `km`, `phút`, `calo` chạy 100% cục bộ không phụ thuộc API Key ngoài).
+   - Kết nối trực tiếp dữ liệu PostgreSQL cá nhân để tư vấn tiến độ tuần, gợi ý cự ly hôm nay, phân tích BMI, tính năng lượng tiêu hao, lên giáo án tuần và đánh giá chuyên sâu từng buổi chạy trong `RunDetailScreen`.
 
 ## Công nghệ & Thư viện chính
 
@@ -43,7 +46,8 @@ lib/
 │   ├── history_screen.dart     # Danh sách lịch sử các buổi chạy
 │   ├── run_detail_screen.dart  # Xem lại lộ trình bản đồ & thông số buổi chạy
 │   ├── stats_screen.dart       # Thống kê 7 ngày, biểu đồ cột & mục tiêu tuần
-│   └── profile_screen.dart     # Hồ sơ cá nhân, chỉ số BMI, chỉnh sửa & đăng xuất
+│   ├── profile_screen.dart     # Hồ sơ cá nhân, chỉ số BMI, chỉnh sửa & đăng xuất
+│   └── ai_coach_screen.dart    # Trợ lý AI Running Coach (NLU tiếng Việt + gợi ý cá nhân hóa)
 ├── services/
 │   └── api_service.dart        # Lớp gọi REST API kèm JWT Header
 └── main.dart                   # Điểm khởi chạy ứng dụng

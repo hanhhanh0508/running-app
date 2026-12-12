@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'ai_coach_screen.dart';
 import 'history_screen.dart';
 import 'profile_screen.dart';
 import 'stats_screen.dart';
@@ -48,6 +49,32 @@ class _HomeScreenState extends State<HomeScreen> {
         backgroundColor: const Color(0xFF0F172A),
         foregroundColor: Colors.white,
         elevation: 0,
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: TextButton.icon(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const AiCoachScreen()),
+                );
+              },
+              style: TextButton.styleFrom(
+                backgroundColor: const Color(0xFFFF5722),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+              ),
+              icon: const Icon(Icons.auto_awesome, size: 17, color: Colors.white),
+              label: const Text(
+                'AI Coach',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+              ),
+            ),
+          ),
+        ],
       ),
       body: IndexedStack(
         index: _selectedIndex,
